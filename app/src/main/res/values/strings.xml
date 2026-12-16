@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="airtouch_accessibility_description">Detects touches in the camera cutout area to run user-selected shortcuts. Does not read screen content.</string>
+</resources>
