@@ -25,6 +25,7 @@ class NotchAccessibilityService : AccessibilityService() {
     private var downAt = 0L
     private var longTriggered = false
     private var pendingSingle: Runnable? = null
+    private var longPressRunnable: Runnable? = null
     private var torchOn = false
 
     override fun onServiceConnected() {
@@ -66,15 +67,18 @@ class NotchAccessibilityService : AccessibilityService() {
                 downY = event.rawY
                 downAt = SystemClock.elapsedRealtime()
                 longTriggered = false
-                handler.postDelayed({
+                longPressRunnable = Runnable {
                     if (downAt != 0L && !longTriggered) {
                         longTriggered = true
+                        pendingSingle?.let { handler.removeCallbacks(it); pendingSingle = null }
                         runMappedAction("long")
                     }
-                }, android.view.ViewConfiguration.getLongPressTimeout().toLong())
+                }
+                handler.postDelayed(longPressRunnable!!, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
             MotionEvent.ACTION_UP -> {
-                handler.removeCallbacksAndMessages(null)
+                longPressRunnable?.let { handler.removeCallbacks(it) }
+                longPressRunnable = null
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
                 downAt = 0L
@@ -98,7 +102,8 @@ class NotchAccessibilityService : AccessibilityService() {
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
-                handler.removeCallbacksAndMessages(null)
+                longPressRunnable?.let { handler.removeCallbacks(it) }
+                longPressRunnable = null
                 downAt = 0L
             }
         }
