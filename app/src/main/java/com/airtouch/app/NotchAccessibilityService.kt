@@ -2,8 +2,9 @@ package com.airtouch.app
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
-import android.content.Intent
+import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.graphics.PixelFormat
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,10 +12,9 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
-import android.graphics.PixelFormat
-import android.graphics.Color
 import android.widget.FrameLayout
 import android.widget.Toast
+import kotlin.math.abs
 
 class NotchAccessibilityService : AccessibilityService() {
     private lateinit var windowManager: WindowManager
@@ -37,16 +37,12 @@ class NotchAccessibilityService : AccessibilityService() {
         if (touchView != null) return
         val density = resources.displayMetrics.density
         val view = FrameLayout(this).apply {
-            // Transparent hit target; no camera feed or camera recording is used.
-            setBackgroundColor(Color.TRANSPARENT)
+            setBackgroundColor(android.graphics.Color.TRANSPARENT)
             isClickable = true
             setOnTouchListener { _, event -> handleTouch(event); true }
         }
-        val width = (76 * density).toInt()
-        val height = (42 * density).toInt()
         val params = WindowManager.LayoutParams(
-            width,
-            height,
+            (76 * density).toInt(), (42 * density).toInt(),
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
@@ -77,43 +73,39 @@ class NotchAccessibilityService : AccessibilityService() {
                     }
                 }, android.view.ViewConfiguration.getLongPressTimeout().toLong())
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+            MotionEvent.ACTION_UP -> {
                 handler.removeCallbacksAndMessages(null)
-                if (event.actionMasked == MotionEvent.ACTION_CANCEL) {
-                    downAt = 0L
-                    return
-                }
                 val dx = event.rawX - downX
                 val dy = event.rawY - downY
-                val elapsed = SystemClock.elapsedRealtime() - downAt
                 downAt = 0L
                 if (longTriggered) return
-                if (kotlin.math.abs(dx) > 28 * resources.displayMetrics.density && kotlin.math.abs(dx) > kotlin.math.abs(dy)) {
+                if (abs(dx) > 28 * resources.displayMetrics.density && abs(dx) > abs(dy)) {
+                    pendingSingle?.let { handler.removeCallbacks(it); pendingSingle = null }
                     runMappedAction(if (dx < 0) "left" else "right")
                 } else {
-                    val doubleTap = Runnable { runMappedAction("single") }
-                    pendingSingle?.let {
-                        handler.removeCallbacks(it)
+                    if (pendingSingle != null) {
+                        pendingSingle?.let { handler.removeCallbacks(it) }
                         pendingSingle = null
                         runMappedAction("double")
-                    } ?: run {
-                        pendingSingle = doubleTap
-                        handler.postDelayed(doubleTap, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
+                    } else {
+                        val singleAction = Runnable {
+                            pendingSingle = null
+                            runMappedAction("single")
+                        }
+                        pendingSingle = singleAction
+                        handler.postDelayed(singleAction, android.view.ViewConfiguration.getDoubleTapTimeout().toLong())
                     }
                 }
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                handler.removeCallbacksAndMessages(null)
+                downAt = 0L
             }
         }
     }
 
     private fun runMappedAction(gesture: String) {
-        val key = when (gesture) {
-            "single" -> "single"
-            "double" -> "double"
-            "long" -> "long"
-            "left" -> "left"
-            else -> "right"
-        }
-        val action = getSharedPreferences("airtouch", Context.MODE_PRIVATE).getString(key, "none") ?: "none"
+        val action = getSharedPreferences("airtouch", Context.MODE_PRIVATE).getString(gesture, "none") ?: "none"
         try {
             when (action) {
                 "torch" -> toggleTorch()
@@ -124,31 +116,29 @@ class NotchAccessibilityService : AccessibilityService() {
                 "media" -> dispatchMediaKey()
             }
         } catch (_: Exception) {
-            Toast.makeText(this, "Action not available on this device", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Action unavailable. Check AirTouch permissions.", Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun toggleTorch() {
         val manager = getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val cameraId = manager.cameraIdList.firstOrNull { id ->
-            manager.getCameraCharacteristics(id).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            manager.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         } ?: return
         torchOn = !torchOn
         manager.setTorchMode(cameraId, torchOn)
     }
 
     private fun dispatchMediaKey() {
-        val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-        val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
         val audio = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-        audio.dispatchMediaKeyEvent(down)
-        audio.dispatchMediaKeyEvent(up)
+        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
+        audio.dispatchMediaKeyEvent(android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE))
     }
 
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
-        pendingSingle?.let { handler.removeCallbacks(it) }
+        handler.removeCallbacksAndMessages(null)
         touchView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
         touchView = null
         super.onDestroy()
