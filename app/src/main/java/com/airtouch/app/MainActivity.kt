@@ -5,9 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
-import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -48,6 +49,7 @@ private fun AirTouchSettings() {
     var cameraGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
     }
+    var showRestrictedHelp by remember { mutableStateOf(false) }
     var single by remember { mutableStateOf(prefs.getString("single", "torch") ?: "torch") }
     var double by remember { mutableStateOf(prefs.getString("double", "screenshot") ?: "screenshot") }
     var long by remember { mutableStateOf(prefs.getString("long", "recents") ?: "recents") }
@@ -57,56 +59,87 @@ private fun AirTouchSettings() {
         cameraGranted = it
     }
     fun save(key: String, value: String) { prefs.edit().putString(key, value).apply() }
+    val torchAssigned = listOf(single, double, long, left, right).contains("torch")
+
+    if (showRestrictedHelp) {
+        AlertDialog(
+            onDismissRequest = { showRestrictedHelp = false },
+            title = { Text("Allow AirTouch access") },
+            text = {
+                Text("Android has blocked Accessibility for this sideloaded app as a security measure. Follow these steps:\n\n1. Tap Open app info below.\n2. Tap the ⋮ menu in the top-right corner.\n3. Choose Allow restricted settings and confirm.\n4. Return to Accessibility > Downloaded apps > AirTouch Notch Actions and switch it ON.\n\nThis is an Android security setting. AirTouch cannot switch it on automatically.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showRestrictedHelp = false
+                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                }) { Text("Open app info") }
+            },
+            dismissButton = { TextButton(onClick = { showRestrictedHelp = false }) { Text("Later") } }
+        )
+    }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF080D18)) {
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text("AirTouch", style = MaterialTheme.typography.headlineLarge, color = Color.White)
-            Text("Turn your camera cutout into a shortcut button.", color = Color(0xFFB8C3D8))
+            Text("Your camera cutout. Your shortcuts.", color = Color(0xFFB8C3D8))
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF17233A))) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("1. ENABLE NOTCH CONTROL", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge)
-                    Text(if (serviceEnabled) "Accessibility service is enabled" else "Allow AirTouch to detect touches on the camera cutout", color = if (serviceEnabled) Color(0xFF69E6A6) else Color.White)
-                    Button(onClick = {
-                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    }, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (serviceEnabled) "Open accessibility settings" else "Enable AirTouch service")
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("ACCESSIBILITY SERVICE", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
+                        Text(if (serviceEnabled) "ON" else "OFF", color = if (serviceEnabled) Color(0xFF69E6A6) else Color(0xFFFFB36B))
                     }
-                    Text("Enable AirTouch Notch Actions in Android Accessibility settings, then return here. This permission lets the invisible touch zone work over other apps.", color = Color(0xFF9BA9C2), style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (serviceEnabled) "Notch touch control is active. Try tapping the area around your front camera."
+                        else "First allow Android's restricted setting, then enable AirTouch in Accessibility.",
+                        color = Color.White
+                    )
+                    Button(
+                        onClick = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (serviceEnabled) "Open accessibility settings" else "Open accessibility settings") }
+                    OutlinedButton(onClick = { showRestrictedHelp = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text("Can't turn it ON? Show fix")
+                    }
                 }
             }
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF17233A))) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("2. ACTION PERMISSION", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge)
-                    Text(if (cameraGranted) "Camera permission granted" else "Camera permission is needed for flashlight control on many devices", color = Color.White)
-                    OutlinedButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
-                        Text(if (cameraGranted) "Permission granted" else "Grant camera permission")
-                    }
-                }
-            }
-            Text("3. CUSTOMISE TOUCH ACTIONS", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge)
+
+            Text("CUSTOMISE GESTURES", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge)
             ActionPicker("Single tap", single) { single = it; save("single", it) }
             ActionPicker("Double tap", double) { double = it; save("double", it) }
             ActionPicker("Long press", long) { long = it; save("long", it) }
             ActionPicker("Swipe left", left) { left = it; save("left", it) }
             ActionPicker("Swipe right", right) { right = it; save("right", it) }
+
+            if (torchAssigned && !cameraGranted) {
+                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF3A2B19))) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Flashlight permission needed", color = Color.White)
+                        Text("Camera permission is requested only because one or more gestures are assigned to Flashlight.", color = Color(0xFFFFD9A8), style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton(onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) }) {
+                            Text("Grant camera permission")
+                        }
+                    }
+                }
+            }
+
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF17233A))) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("HOW TO USE", color = Color(0xFF9DB4E4), style = MaterialTheme.typography.labelLarge)
-                    Text("Touch the small invisible area around your front camera cutout. Single tap, double tap, hold, or swipe to trigger the action.", color = Color.White)
-                    Text("The first build uses a centered touch zone at the top edge. Device-specific position and size calibration will be added after testing.", color = Color(0xFF9BA9C2), style = MaterialTheme.typography.bodySmall)
+                    Text("Touch the small invisible zone around the front camera cutout. Tap, double-tap, hold, or swipe to run the selected action.", color = Color.White)
+                    Text("The current test build places the touch zone at the top centre. Exact alignment can vary by phone model and display settings.", color = Color(0xFF9BA9C2), style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Text("AirTouch 0.2.0 • Touch-based notch controls", color = Color(0xFF72819D), style = MaterialTheme.typography.bodySmall)
+            Text("AirTouch 0.3.0 • Touch-based notch controls", color = Color(0xFF72819D), style = MaterialTheme.typography.bodySmall)
         }
     }
     LaunchedEffect(Unit) {
         while (true) {
             serviceEnabled = isServiceEnabled(context)
             cameraGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-            kotlinx.coroutines.delay(900)
+            kotlinx.coroutines.delay(700)
         }
     }
 }
